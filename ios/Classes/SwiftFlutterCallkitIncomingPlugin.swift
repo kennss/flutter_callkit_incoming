@@ -37,7 +37,6 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
     private var answerCall : Call?
     
     private var data: Data?
-    private var isFromPushKit: Bool = false
     private var silenceEvents: Bool = false
     private let devicePushTokenVoIP = "DevicePushTokenVoIP"
 
@@ -170,18 +169,16 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
             result(true)
             break
         case "endCall":
-            guard let args = call.arguments else {
+            // SnowChat fork (SC-36, 2026-12-01): end exactly the call whose id
+            // is passed — never "the last PushKit call" in its place (the
+            // isFromPushKit branch did, so any endCall from Dart ended the
+            // ringing PushKit window of whoever called). An unknown id is a
+            // no-op, as on Android.
+            guard let getArgs = call.arguments as? [String: Any] else {
                 result(true)
                 return
             }
-            if(self.isFromPushKit){
-                self.endCall(self.data!)
-            }else{
-                if let getArgs = args as? [String: Any] {
-                    self.data = Data(args: getArgs)
-                    self.endCall(self.data!)
-                }
-            }
+            self.endCall(Data(args: getArgs))
             result(true)
             break
         case "muteCall":
@@ -219,18 +216,12 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
             result(true)
             break
         case "callConnected":
-            guard let args = call.arguments else {
+            // SnowChat fork (SC-36): the call whose id is passed, as endCall.
+            guard let getArgs = call.arguments as? [String: Any] else {
                 result(true)
                 return
             }
-            if(self.isFromPushKit){
-                self.connectedCall(self.data!)
-            }else{
-                if let getArgs = args as? [String: Any] {
-                    self.data = Data(args: getArgs)
-                    self.connectedCall(self.data!)
-                }
-            }
+            self.connectedCall(Data(args: getArgs))
             result(true)
             break
         case "activeCalls":
@@ -320,7 +311,6 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
     }
     
     @objc public func getAcceptedCall() -> Data? {
-        NSLog("Call data ids \(String(describing: data?.uuid)) \(String(describing: answerCall?.uuid.uuidString))")
         if data?.uuid.lowercased() == answerCall?.uuid.uuidString.lowercased() {
             return data
         }
@@ -328,7 +318,6 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
     }
     
     @objc public func showCallkitIncoming(_ data: Data, fromPushKit: Bool) {
-        self.isFromPushKit = fromPushKit
         if(fromPushKit){
             self.data = data
         }
@@ -354,7 +343,7 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
         
         // Guard against malformed UUID — see CallManager.swift:startCall for rationale.
         guard let uuid = UUID(uuidString: data.uuid) else {
-            NSLog("[CallkitIncoming] showIncomingCall(no PushKit): invalid UUID '\(data.uuid)' — ignored")
+            NSLog("[CallkitIncoming] showIncomingCall(no PushKit): invalid UUID — ignored")
             return
         }
 
@@ -372,7 +361,6 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
     }
 
     @objc public func showCallkitIncoming(_ data: Data, fromPushKit: Bool, completion: @escaping () -> Void) {
-        self.isFromPushKit = fromPushKit
         if(fromPushKit){
             self.data = data
         }
@@ -399,7 +387,7 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
         // PushKit call MUST report within ~5s deadline; on invalid UUID we still call
         // completion() so iOS doesn't penalize the app for the missed deadline.
         guard let uuid = UUID(uuidString: data.uuid) else {
-            NSLog("[CallkitIncoming] showCallkitIncoming: invalid UUID '\(data.uuid)' — ignored")
+            NSLog("[CallkitIncoming] showCallkitIncoming: invalid UUID — ignored")
             completion()
             return
         }
@@ -419,7 +407,6 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
     
     
     @objc public func startCall(_ data: Data, fromPushKit: Bool) {
-        self.isFromPushKit = fromPushKit
         if(fromPushKit){
             self.data = data
         }
@@ -471,48 +458,25 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
         }
     }
     
+    /// SnowChat fork (SC-36, 2026-12-01): ends exactly the call [data] names.
+    /// An id that is not UUID-shaped, or that this provider does not hold, is
+    /// a no-op (the old PushKit branch ended the last PushKit call instead —
+    /// any end from the app closed whatever PushKit window was ringing).
+    /// Nothing is logged with the id.
     @objc public func endCall(_ data: Data) {
-        // Guard against malformed UUID — see CallManager.swift:startCall for rationale.
-        // PushKit branch reads uuid from self.data (stored during showCallkitIncoming);
-        // non-PushKit reads from the incoming data. Either source can be invalid.
-        let uuidSourceString: String
-        if self.isFromPushKit {
-            guard let stored = self.data else {
-                NSLog("[CallkitIncoming] endCall: PushKit branch but self.data is nil — ignored")
-                return
-            }
-            uuidSourceString = stored.uuid
-            self.isFromPushKit = false
-            self.sendEvent(SwiftFlutterCallkitIncomingPlugin.ACTION_CALL_ENDED, data.toJSON())
-        } else {
-            uuidSourceString = data.uuid
-        }
-        guard let uuid = UUID(uuidString: uuidSourceString) else {
-            NSLog("[CallkitIncoming] endCall: invalid UUID '\(uuidSourceString)' — ignored")
+        guard let uuid = UUID(uuidString: data.uuid),
+              let call = self.callManager.callWithUUID(uuid: uuid) else {
             return
         }
-        let call = Call(uuid: uuid, data: data)
         self.callManager.endCall(call: call)
     }
 
+    /// SnowChat fork (SC-36): the call [data] names, as endCall.
     @objc public func connectedCall(_ data: Data) {
-        // Guard against malformed UUID — see CallManager.swift:startCall for rationale.
-        let uuidSourceString: String
-        if self.isFromPushKit {
-            guard let stored = self.data else {
-                NSLog("[CallkitIncoming] connectedCall: PushKit branch but self.data is nil — ignored")
-                return
-            }
-            uuidSourceString = stored.uuid
-            self.isFromPushKit = false
-        } else {
-            uuidSourceString = data.uuid
-        }
-        guard let uuid = UUID(uuidString: uuidSourceString) else {
-            NSLog("[CallkitIncoming] connectedCall: invalid UUID '\(uuidSourceString)' — ignored")
+        guard let uuid = UUID(uuidString: data.uuid),
+              let call = self.callManager.callWithUUID(uuid: uuid) else {
             return
         }
-        let call = Call(uuid: uuid, data: data)
         self.callManager.connectedCall(call: call)
     }
     
@@ -521,7 +485,6 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
     }
     
     @objc public func endAllCalls() {
-        self.isFromPushKit = false
         self.callManager.endCallAlls()
     }
     
@@ -529,7 +492,7 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
         // Guard against malformed UUID — see CallManager.swift:startCall for rationale.
         // Single guard at top covers all five branches.
         guard let callUuid = UUID(uuidString: uuid) else {
-            NSLog("[CallkitIncoming] saveEndCall: invalid UUID '\(uuid)' (reason=\(reason)) — ignored")
+            NSLog("[CallkitIncoming] saveEndCall: invalid UUID (reason=\(reason)) — ignored")
             return
         }
         switch reason {
@@ -558,11 +521,14 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(data.duration)) {
             // Guard against malformed UUID — see CallManager.swift:startCall for rationale.
             guard let uuid = UUID(uuidString: data.uuid) else {
-                NSLog("[CallkitIncoming] endCallNotExist: invalid UUID '\(data.uuid)' — ignored")
+                NSLog("[CallkitIncoming] endCallNotExist: invalid UUID — ignored")
                 return
             }
             let call = self.callManager.callWithUUID(uuid: uuid)
-            if (call != nil && self.answerCall == nil && self.outgoingCall == nil) {
+            // SnowChat fork (SC-36): this call still ringing — not "no call was
+            // ever answered or placed" (outgoingCall is never cleared, so one
+            // outgoing call used to stop every later ring from timing out).
+            if (call != nil && self.answerCall?.uuid != uuid && self.outgoingCall?.uuid != uuid) {
                 self.callEndTimeout(data)
             }
         }
@@ -574,7 +540,7 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
         self.saveEndCall(data.uuid, 3)
         // Guard against malformed UUID — see CallManager.swift:startCall for rationale.
         guard let uuid = UUID(uuidString: data.uuid) else {
-            NSLog("[CallkitIncoming] callEndTimeout: invalid UUID '\(data.uuid)' — ignored")
+            NSLog("[CallkitIncoming] callEndTimeout: invalid UUID — ignored")
             return
         }
         guard let call = self.callManager.callWithUUID(uuid: uuid) else {
@@ -792,22 +758,22 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
             return
         }
 
-        // Phase 8.2 v2.1 surgery — Apple WWDC 2018 707 권장 패턴.
+        // Phase 8.2 v2.1 surgery — the pattern Apple recommends in WWDC 2018 707.
         //
-        // 변경 전 (race source):
-        //   self.configureAudioSession()                                         // ❌ 즉시
+        // Before the change (race source):
+        //   self.configureAudioSession()                                         // ❌ immediately
         //   DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1200)) {
-        //       self.configureAudioSession()                                      // ❌ 1.2s 후 또
+        //       self.configureAudioSession()                                      // ❌ again after 1.2s
         //   }
-        //   → configureAudioSession() 안에서 setActive(true) 호출 → CallKit 이 아직
-        //     ClientPriority=PhoneCall 부여 전 → callservicesd Ringtone interrupt 거부
-        //     → -12983 "Insufficient priority" → audio activate fail → 첫 accept 무시.
+        //   → setActive(true) is called inside configureAudioSession() → before CallKit has
+        //     granted ClientPriority=PhoneCall → callservicesd refuses the Ringtone interrupt
+        //     → -12983 "Insufficient priority" → audio activate fail → the first accept is ignored.
         //
-        // 변경 후 (정공법):
-        //   - category/mode/sampleRate/IOBuffer 만 setup
-        //   - setActive(true) 절대 금지 — CallKit 이 priority=PhoneCall 부여 후 자동 호출
-        //   - 그 결과 provider:didActivate: 콜백이 정상 발사되고, Dart 가 그 시점에
-        //     WebRTC peer connection 시작
+        // After the change (the proper fix):
+        //   - set up only category/mode/sampleRate/IOBuffer
+        //   - setActive(true) strictly forbidden — CallKit calls it automatically after granting priority=PhoneCall
+        //   - as a result the provider:didActivate: callback fires normally, and at that moment Dart
+        //     starts the WebRTC peer connection
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(
@@ -819,15 +785,18 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
             try session.setPreferredIOBufferDuration(0.005)
         } catch {
             NSLog("[FlutterCallkitIncoming] performAnswer audio setup error: \(error)")
-            // 실패해도 진행 — CallKit 이 default 로 처리. v200 swallow 가 보호.
+            // Carry on even if it fails — CallKit handles it with the default. The v200 swallow protects us.
         }
 
         call.hasConnectDidChange = { [weak self] in
             self?.sharedProvider?.reportOutgoingCall(with: call.uuid, connectedAt: call.connectedData)
         }
-        self.data?.isAccepted = true
+        // SnowChat fork (SC-36, 2026-12-01): the accept names the call that was
+        // answered — not self.data, the last call the plugin was handed (with
+        // two PushKit reports, the other window).
+        call.data.isAccepted = true
         self.answerCall = call
-        let acceptPayload = self.data?.toJSON()
+        let acceptPayload: [String: Any]? = call.data.toJSON()
         sendEvent(SwiftFlutterCallkitIncomingPlugin.ACTION_CALL_ACCEPT, acceptPayload)
 
         // Phase 8.2 v2.2 — Cache for replay (5s window). If the FlutterEngine
@@ -861,26 +830,37 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
     
     
     public func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
+        // SnowChat fork (SC-36): every event names the call it is about
+        // (action.callUUID / that call's data) — never self.data.
+        let endedId = action.callUUID.uuidString.lowercased()
         guard let call = self.callManager.callWithUUID(uuid: action.callUUID) else {
             if(self.answerCall == nil && self.outgoingCall == nil){
-                sendEvent(SwiftFlutterCallkitIncomingPlugin.ACTION_CALL_TIMEOUT, self.data?.toJSON())
+                sendEvent(SwiftFlutterCallkitIncomingPlugin.ACTION_CALL_TIMEOUT, ["id": endedId])
             } else {
-                sendEvent(SwiftFlutterCallkitIncomingPlugin.ACTION_CALL_ENDED, self.data?.toJSON())
+                sendEvent(SwiftFlutterCallkitIncomingPlugin.ACTION_CALL_ENDED, ["id": endedId])
             }
             action.fail()
             return
         }
         call.endCall()
         self.callManager.removeCall(call)
-        if (self.answerCall == nil && self.outgoingCall == nil) {
-            sendEvent(SwiftFlutterCallkitIncomingPlugin.ACTION_CALL_DECLINE, self.data?.toJSON())
+        // A call that was answered (or placed) here ENDED; one that only rang
+        // was DECLINED — decided for this call, not from whether some other
+        // call was answered.
+        let wasAnswered = self.answerCall?.uuid == call.uuid
+        let wasPlaced = self.outgoingCall?.uuid == call.uuid
+        if (!wasAnswered && !wasPlaced) {
+            // SnowChat fork (SC-36): the event names the call that ended — not
+            // self.data, the last call the plugin was handed, which may be
+            // another window.
+            sendEvent(SwiftFlutterCallkitIncomingPlugin.ACTION_CALL_DECLINE, call.data.toJSON())
             if let appDelegate = UIApplication.shared.delegate as? CallkitIncomingAppDelegate {
                 appDelegate.onDecline(call, action)
             } else {
                 action.fulfill()
             }
         }else {
-            self.answerCall = nil
+            if wasAnswered { self.answerCall = nil }
             sendEvent(SwiftFlutterCallkitIncomingPlugin.ACTION_CALL_ENDED, call.data.toJSON())
             if let appDelegate = UIApplication.shared.delegate as? CallkitIncomingAppDelegate {
                 appDelegate.onEnd(call, action)
@@ -937,7 +917,7 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
             action.fail()
             return
         }
-        sendEvent(SwiftFlutterCallkitIncomingPlugin.ACTION_CALL_TIMEOUT, self.data?.toJSON())
+        sendEvent(SwiftFlutterCallkitIncomingPlugin.ACTION_CALL_TIMEOUT, call.data.toJSON())
         if let appDelegate = UIApplication.shared.delegate as? CallkitIncomingAppDelegate {
             appDelegate.onTimeOut(call)
         }
@@ -948,9 +928,9 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
         NSLog("[FlutterCallkitIncoming] didActivate sample_rate=\(audioSession.sampleRate)")
 
         // Phase 8.2 v2.1 — Cache timestamp for cold-launch replay (5s window).
-        // PushKit 가 process launch 한 직후엔 Dart isolate 가 아직 boot 안 끝나서
-        // EventChannel listener 가 등록 안 됨 → sendEvent 가 sink 없어 lost.
-        // 캐시해뒀다가 Dart 가 첫 attach 시 replayLastActivationIfRecent 호출 → replay.
+        // Right after PushKit launches the process the Dart isolate has not finished booting, so
+        // the EventChannel listener is not registered → sendEvent has no sink and is lost.
+        // Cache it, and when Dart first attaches it calls replayLastActivationIfRecent → replay.
         self.lastActivationTimestamp = Date().timeIntervalSince1970
 
         // Phase 8.2 v2.1 — Notify Dart that audio session is now active at PhoneCall
@@ -990,10 +970,10 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
         }
         sendDefaultAudioInterruptionNotificationToStartAudioResource()
 
-        // Phase 8.2 v2.1 surgery — configureAudioSession() 호출 삭제.
-        // 이전엔 didActivate 안에서 또 configureAudioSession() (즉 setActive(true))
-        // 호출 → CallKit 이 이미 setActive 한 audio session 을 또 건드려 race 유발.
-        // 함수 정의는 showCallkitIncoming / startCall 등에서 여전히 사용하므로 유지.
+        // Phase 8.2 v2.1 surgery — the configureAudioSession() call is deleted.
+        // Before, didActivate called configureAudioSession() (i.e. setActive(true)) once more
+        // → touched the audio session CallKit had already setActive'd again, causing a race.
+        // The function definition is kept because showCallkitIncoming / startCall etc. still use it.
 
         self.sendEvent(SwiftFlutterCallkitIncomingPlugin.ACTION_CALL_TOGGLE_AUDIO_SESSION, [ "isActivate": true ])
     }

@@ -25,6 +25,7 @@ import android.view.ViewGroup.MarginLayoutParams
 import android.os.PowerManager
 import android.text.TextUtils
 import android.util.Log
+import androidx.core.content.ContextCompat
 
 class CallkitIncomingActivity : Activity() {
 
@@ -33,15 +34,22 @@ class CallkitIncomingActivity : Activity() {
         private const val ACTION_ENDED_CALL_INCOMING =
             "com.hiennv.flutter_callkit_incoming.ACTION_ENDED_CALL_INCOMING"
 
+        // SnowChat fork (SC-37, D7): explicit (component) — this Activity is
+        // not exported, and an implicit intent to it would no longer be read
+        // as the full-screen incoming UI on Android 14+ (targetSdk 36).
         fun getIntent(context: Context, data: Bundle) =
-            Intent(CallkitConstants.ACTION_CALL_INCOMING).apply {
+            Intent(context, CallkitIncomingActivity::class.java).apply {
                 action = "${context.packageName}.${CallkitConstants.ACTION_CALL_INCOMING}"
                 putExtra(CallkitConstants.EXTRA_CALLKIT_INCOMING_DATA, data)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
 
+        // SnowChat fork (SC-37, D7): only this app receives it (setPackage),
+        // and the receiver is registered not exported — before, any app
+        // could close a ringing incoming screen.
         fun getIntentEnded(context: Context, isAccepted: Boolean): Intent {
             val intent = Intent("${context.packageName}.${ACTION_ENDED_CALL_INCOMING}")
+            intent.setPackage(context.packageName)
             intent.putExtra("ACCEPTED", isAccepted)
             return intent
         }
@@ -116,18 +124,14 @@ class CallkitIncomingActivity : Activity() {
         initView()
         incomingData(intent)
         CallerDisplayNames.addListener(callerNameListener)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(
-                endedCallkitIncomingBroadcastReceiver,
-                IntentFilter("${packageName}.${ACTION_ENDED_CALL_INCOMING}"),
-                Context.RECEIVER_EXPORTED,
-            )
-        } else {
-            registerReceiver(
-                endedCallkitIncomingBroadcastReceiver,
-                IntentFilter("${packageName}.${ACTION_ENDED_CALL_INCOMING}")
-            )
-        }
+        // SnowChat fork (SC-37, D7): not exported on every API level
+        // (ContextCompat closes the pre-33 branch too).
+        ContextCompat.registerReceiver(
+            this,
+            endedCallkitIncomingBroadcastReceiver,
+            IntentFilter("${packageName}.${ACTION_ENDED_CALL_INCOMING}"),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
     }
 
     private fun wakeLockRequest(duration: Long) {
@@ -340,12 +344,12 @@ class CallkitIncomingActivity : Activity() {
         // SnowChat fork (2026-05-06): dismissKeyguard() removed. Upstream
         // forced the OS to ask for PIN before MainActivity could come up,
         // which contradicts the Signal/WhatsApp model where the call UI
-        // sits on top of the keyguard and audio flows immediately. Our
-        // MainActivity carries showWhenLocked=true in the manifest, so it
-        // will appear over the keyguard; audio works without unlock. The
-        // user is still required to enter their PIN before they can
-        // navigate to chat / wallet routes (enforced on the Dart side via
-        // a /call route guard while keyguard is locked).
+        // sits on top of the keyguard and audio flows immediately.
+        // SC-37 (2026-12-01): the host Activity is no longer shown over the
+        // keyguard by its manifest. TransparentActivity records this accept
+        // (KeyguardCallGrant) and the host Activity turns setShowWhenLocked
+        // on only for that recorded call; its app lock covers everything but
+        // the call screen until the passcode is entered.
         finish()
     }
 

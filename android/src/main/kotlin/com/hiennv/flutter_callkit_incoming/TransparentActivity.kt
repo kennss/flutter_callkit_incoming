@@ -32,6 +32,17 @@ class TransparentActivity : Activity() {
 
         val data = intent.getBundleExtra("data")
 
+        // SnowChat fork (SC-37, D7): a user accept is recorded here,
+        // synchronously and before the host Activity is started — a record
+        // made later (in the receiver) could arrive after the host Activity
+        // asked for it. This Activity is not exported, so only this
+        // process's own notification / full-screen Accept reach this line.
+        if (intent.action == CallkitConstants.ACTION_CALL_ACCEPT) {
+            KeyguardCallGrant.recordAccept(
+                data?.getString(CallkitConstants.EXTRA_CALLKIT_ID, "") ?: ""
+            )
+        }
+
         val broadcastIntent = CallkitIncomingBroadcastReceiver.getIntent(this, intent.action!!, data)
         broadcastIntent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
         sendBroadcast(broadcastIntent)

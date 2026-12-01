@@ -114,7 +114,7 @@ class CallkitIncomingBroadcastReceiver : BroadcastReceiver() {
         // Already registered — avoid double-entry. The OS would also reject a
         // duplicate call id but logging the skip is quieter than a stack trace.
         if (CallkitConnection.find(parsed.id) != null) {
-            Log.d(TAG, "Telecom call already registered id=${parsed.id} — skip")
+            Log.d(TAG, "Telecom call already registered — skip")
             return
         }
         // MANAGE_OWN_CALLS is declared in the plugin manifest and auto-granted
@@ -136,7 +136,7 @@ class CallkitIncomingBroadcastReceiver : BroadcastReceiver() {
         }
         try {
             telecom.addNewIncomingCall(handle, extras)
-            Log.d(TAG, "Telecom addNewIncomingCall id=${parsed.id}")
+            Log.d(TAG, "Telecom addNewIncomingCall")
         } catch (e: SecurityException) {
             Log.w(TAG, "Telecom addNewIncomingCall rejected: ${e.message}")
         } catch (e: Exception) {
@@ -163,13 +163,6 @@ class CallkitIncomingBroadcastReceiver : BroadcastReceiver() {
 
     @SuppressLint("MissingPermission")
     override fun onReceive(context: Context, intent: Intent) {
-        // [DIAG-RECV 2026-05-05] Galaxy swipe-up dismiss → no banner regression.
-        // BG isolate logs prove showCallkitIncoming returned, but no Telecom log
-        // ever follows. Confirm here whether the broadcast even reaches us.
-        Log.d(
-            TAG,
-            "[DIAG-RECV] onReceive entry action=${intent.action} hasData=${intent.extras?.getBundle(CallkitConstants.EXTRA_CALLKIT_INCOMING_DATA) != null} pid=${android.os.Process.myPid()}"
-        )
         val action = intent.action ?: return
         val data = intent.extras?.getBundle(CallkitConstants.EXTRA_CALLKIT_INCOMING_DATA) ?: return
         when (action) {
@@ -225,14 +218,14 @@ class CallkitIncomingBroadcastReceiver : BroadcastReceiver() {
 
             "${context.packageName}.${CallkitConstants.ACTION_CALL_DECLINE}" -> {
                 try {
-                    val parsedForLog = Data.fromBundle(data)
-                    Log.d(TAG, "[DIAG-DECLINE] enter id=${parsedForLog.id}")
+                    // SnowChat fork (SC-37): the call is over — no accept record,
+                    // and the host app is no longer shown over the keyguard.
+                    revokeKeyguardGrant(data)
                     // Notify native decline callbacks
                     driveTelecomConnection(context, data, CallkitConstants.ACTION_CALL_DECLINE)
                     FlutterCallkitIncomingPlugin.notifyEventCallbacks(CallkitEventCallback.CallEvent.DECLINE, data)
                     // clear notification
                     getCallkitNotificationManager()?.clearIncomingNotification(data, false)
-                    Log.d(TAG, "[DIAG-DECLINE] sendEventFlutter id=${parsedForLog.id}")
                     sendEventFlutter(CallkitConstants.ACTION_CALL_DECLINE, data)
                     removeCall(context, Data.fromBundle(data))
                     forgetCallerName(data)
@@ -253,7 +246,6 @@ class CallkitIncomingBroadcastReceiver : BroadcastReceiver() {
                     // logcat with a duplicate failure line, making it harder to read
                     // the H-fix verification result. If H-fix proves insufficient,
                     // revert this commit + escalate to PHONE_CALL FGS promotion.
-                    Log.d(TAG, "[DIAG-DECLINE] receiver-path recovery DISABLED — see CS path")
                 } catch (error: Exception) {
                     Log.e(TAG, null, error)
                 }
@@ -261,6 +253,8 @@ class CallkitIncomingBroadcastReceiver : BroadcastReceiver() {
 
             "${context.packageName}.${CallkitConstants.ACTION_CALL_ENDED}" -> {
                 try {
+                    // SnowChat fork (SC-37): the call is over (see DECLINE).
+                    revokeKeyguardGrant(data)
                     // clear notification and stop service
                     driveTelecomConnection(context, data, CallkitConstants.ACTION_CALL_ENDED)
                     getCallkitNotificationManager()?.clearIncomingNotification(data, false)
@@ -275,6 +269,8 @@ class CallkitIncomingBroadcastReceiver : BroadcastReceiver() {
 
             "${context.packageName}.${CallkitConstants.ACTION_CALL_TIMEOUT}" -> {
                 try {
+                    // SnowChat fork (SC-37): the call is over (see DECLINE).
+                    revokeKeyguardGrant(data)
                     // clear notification and show miss notification
                     driveTelecomConnection(context, data, CallkitConstants.ACTION_CALL_TIMEOUT)
                     val notificationManager = getCallkitNotificationManager()
@@ -311,6 +307,17 @@ class CallkitIncomingBroadcastReceiver : BroadcastReceiver() {
                 }
             }
         }
+    }
+
+    /**
+     * SnowChat fork (SC-37, D7) — a call ended, was declined or timed out:
+     * its accept record goes, and the host app's "a call may show over the
+     * keyguard" value is turned off.
+     */
+    private fun revokeKeyguardGrant(data: Bundle) {
+        val id = data.getString(CallkitConstants.EXTRA_CALLKIT_ID, "") ?: ""
+        if (id.isNotEmpty()) KeyguardCallGrant.forget(id)
+        KeyguardCallGrant.setAllowed(false)
     }
 
     /**

@@ -70,7 +70,7 @@ class CallkitConnection(
         audioModeIsVoip = true
         connectionCapabilities = CAPABILITY_MUTE or CAPABILITY_SUPPORT_HOLD
         register(callId, this)
-        Log.d(TAG, "Connection created id=$callId active=${activeCount()}")
+        Log.d(TAG, "Connection created active=${activeCount()}")
     }
 
     // -------------------------------------------------------------------------
@@ -84,25 +84,25 @@ class CallkitConnection(
 
     override fun onAnswer() {
         super.onAnswer()
-        Log.d(TAG, "onAnswer id=$callId")
+        Log.d(TAG, "onAnswer")
         setActive()
     }
 
     override fun onReject() {
         super.onReject()
-        Log.d(TAG, "onReject id=$callId")
+        Log.d(TAG, "onReject")
         finishWithCause(DisconnectCause.REJECTED)
     }
 
     override fun onDisconnect() {
         super.onDisconnect()
-        Log.d(TAG, "onDisconnect id=$callId")
+        Log.d(TAG, "onDisconnect")
         finishWithCause(DisconnectCause.LOCAL)
     }
 
     override fun onAbort() {
         super.onAbort()
-        Log.d(TAG, "onAbort id=$callId")
+        Log.d(TAG, "onAbort")
         finishWithCause(DisconnectCause.UNKNOWN)
     }
 
@@ -122,7 +122,7 @@ class CallkitConnection(
 
     /** Mark the call as answered — user accepted via app notification. */
     fun markAccepted() {
-        Log.d(TAG, "markAccepted id=$callId")
+        Log.d(TAG, "markAccepted")
         setActive()
     }
 
@@ -143,7 +143,7 @@ class CallkitConnection(
      * FGS for the lifetime of the connection.
      */
     fun markDeclined(context: Context) {
-        Log.d(TAG, "markDeclined id=$callId")
+        Log.d(TAG, "markDeclined")
         triggerDeclineRecovery(context)
         // [H' fix 2026-05-05 v2] Delay finishWithCause so the self-managed
         // call stays RINGING long enough for:
@@ -161,7 +161,7 @@ class CallkitConnection(
         // path, so the user sees no UI artifact — only the system-level
         // call state lingers briefly while Dart finishes wiring.
         Handler(Looper.getMainLooper()).postDelayed({
-            Log.d(TAG, "[H' fix] delayed finishWithCause id=$callId")
+            Log.d(TAG, "[H' fix] delayed finishWithCause")
             finishWithCause(DisconnectCause.REJECTED)
         }, 3000L)
     }
@@ -181,7 +181,7 @@ class CallkitConnection(
                 .putString("pending_nonce", callId)
                 .putLong("pending_at", System.currentTimeMillis())
                 .apply()
-            Log.d(TAG, "[DIAG-DECLINE-CS] prefs written nonce=$callId")
+            Log.d(TAG, "[DIAG-DECLINE-CS] prefs written")
             val launchIntent = AppUtils.getAppIntent(context, null, null)
             launchIntent?.addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -201,17 +201,21 @@ class CallkitConnection(
 
     /** Mark the call as terminated — call ended (either side hung up). */
     fun markEnded() {
-        Log.d(TAG, "markEnded id=$callId")
+        Log.d(TAG, "markEnded")
         finishWithCause(DisconnectCause.LOCAL)
     }
 
     /** Mark the call as missed — timeout without answer. */
     fun markMissed() {
-        Log.d(TAG, "markMissed id=$callId")
+        Log.d(TAG, "markMissed")
         finishWithCause(DisconnectCause.MISSED)
     }
 
     private fun finishWithCause(cause: Int) {
+        // SnowChat fork (SC-37, D7): the Telecom connection is gone — the host
+        // app is no longer shown over the keyguard for this call.
+        KeyguardCallGrant.forget(callId)
+        KeyguardCallGrant.setAllowed(false)
         try {
             setDisconnected(DisconnectCause(cause))
         } catch (e: Exception) {

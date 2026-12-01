@@ -57,7 +57,7 @@ class CallkitConnectionService : ConnectionService() {
         }
 
         // SnowChat fork (2026-11-23): no caller name in the log.
-        Log.d(TAG, "onCreateIncomingConnection id=$callId")
+        Log.d(TAG, "onCreateIncomingConnection")
 
         val connection = CallkitConnection(callId, callBundle).apply {
             // The name the app gave the call (updateCallerName) wins over the
@@ -102,7 +102,7 @@ class CallkitConnectionService : ConnectionService() {
         }
 
         // SnowChat fork (2026-11-23): no callee name in the log.
-        Log.d(TAG, "onCreateOutgoingConnection id=$callId")
+        Log.d(TAG, "onCreateOutgoingConnection")
 
         val connection = CallkitConnection(callId, callBundle).apply {
             val calleeName = CallerDisplayNames.resolve(callBundle)

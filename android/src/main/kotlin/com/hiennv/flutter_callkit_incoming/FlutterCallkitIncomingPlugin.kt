@@ -318,21 +318,18 @@ class FlutterCallkitIncomingPlugin : FlutterPlugin, MethodCallHandler, ActivityA
                     forgetCallerName(data.id)
                     val currentCall = calls.firstOrNull { it.id == data.id }
                     if (currentCall != null && context != null) {
-                        if(currentCall.isAccepted) {
-                            context?.sendBroadcast(
-                                CallkitIncomingBroadcastReceiver.getIntentEnded(
-                                    requireNotNull(context),
-                                    currentCall.toBundle()
-                                )
+                        // SnowChat fork (SC-37): the app closing a window it
+                        // raised is an END, answered or not. As a DECLINE an
+                        // unanswered one ran the user-decline path — the cold
+                        // decline recovery launched the app (MainActivity) for
+                        // a caller's cancel, Fix B or the ring timeout. Only
+                        // the user's own Decline is a decline.
+                        context?.sendBroadcast(
+                            CallkitIncomingBroadcastReceiver.getIntentEnded(
+                                requireNotNull(context),
+                                currentCall.toBundle()
                             )
-                        }else {
-                            context?.sendBroadcast(
-                                CallkitIncomingBroadcastReceiver.getIntentDecline(
-                                    requireNotNull(context),
-                                    currentCall.toBundle()
-                                )
-                            )
-                        }
+                        )
                     }
                     result.success(true)
                 }
@@ -356,22 +353,18 @@ class FlutterCallkitIncomingPlugin : FlutterPlugin, MethodCallHandler, ActivityA
                     CallerDisplayNames.clear()
                     callkitNotificationManager?.forgetAllCalls()
                     val calls = getDataActiveCalls(context)
+                    // SnowChat fork (SC-36 / SC-43, as endCall): the app ending
+                    // its windows is an END, answered or not — a DECLINE ran the
+                    // user-decline path (cold decline recovery → MainActivity →
+                    // call_end(declined) to the caller) for windows no user
+                    // declined.
                     calls.forEach {
-                        if (it.isAccepted) {
-                            context?.sendBroadcast(
-                                CallkitIncomingBroadcastReceiver.getIntentEnded(
-                                    requireNotNull(context),
-                                    it.toBundle()
-                                )
+                        context?.sendBroadcast(
+                            CallkitIncomingBroadcastReceiver.getIntentEnded(
+                                requireNotNull(context),
+                                it.toBundle()
                             )
-                        } else {
-                            context?.sendBroadcast(
-                                CallkitIncomingBroadcastReceiver.getIntentDecline(
-                                    requireNotNull(context),
-                                    it.toBundle()
-                                )
-                            )
-                        }
+                        )
                     }
                     removeAllCalls(context)
                     result.success(true)

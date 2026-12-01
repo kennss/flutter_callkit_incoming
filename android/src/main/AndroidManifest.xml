@@ -20,6 +20,14 @@
 
     <application>
 
+        <!--
+             SnowChat fork (SC-37, D7, 2026-12-01): CallkitIncomingActivity, the
+             receiver and CallkitNotificationService are not exported — every
+             intent to them is explicit (component or setPackage), so no other
+             app can start, end or drive a call here. CallkitConnectionService
+             stays exported: Telecom binds it with
+             BIND_TELECOM_CONNECTION_SERVICE.
+        -->
         <activity
             android:name="com.hiennv.flutter_callkit_incoming.CallkitIncomingActivity"
             android:taskAffinity="com.hiennv.flutter_callkit_incoming.INCOMING_CALL_AFFINITY"
@@ -27,7 +35,7 @@
             android:noHistory="true"
             android:turnScreenOn="true"
             android:configChanges="orientation"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleInstance"
             android:allowTaskReparenting="false"
             android:theme="@style/CallkitIncomingTheme"
@@ -58,7 +66,7 @@
         <receiver
             android:name="com.hiennv.flutter_callkit_incoming.CallkitIncomingBroadcastReceiver"
             android:enabled="true"
-            android:exported="true"
+            android:exported="false"
             android:permission="${applicationId}.PERMISSION_CALL">
             <intent-filter>
                 <action android:name="${applicationId}.com.hiennv.flutter_callkit_incoming.ACTION_CALL_INCOMING" />
@@ -71,7 +79,7 @@
 
         <service
             android:enabled="true"
-            android:exported="true"
+            android:exported="false"
             android:foregroundServiceType="phoneCall"
             android:permission="${applicationId}.PERMISSION_CALL"
             android:name="com.hiennv.flutter_callkit_incoming.CallkitNotificationService">
