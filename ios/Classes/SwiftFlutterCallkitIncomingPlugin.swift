@@ -406,6 +406,36 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
     }
     
     
+    /// SnowChat fork (2026-12-06): a PushKit call this app cannot take — the
+    /// device has not been unlocked since it started (BFU), so the app can
+    /// read none of its keys and can neither open the call nor answer it.
+    /// iOS still wants every VoIP push reported as an incoming call, so the
+    /// call is reported and, once the report is done, ended as failed.
+    ///
+    /// Nothing else of the plugin sees it: the call is not added to the
+    /// call manager (activeCalls() never lists it), no event goes to Dart,
+    /// no ring timer starts and `data` (the last PushKit call) is untouched.
+    /// Nothing is logged with the id.
+    @objc public func reportUnanswerableIncoming(_ data: Data) {
+        initCallkitProvider(data)
+        guard let uuid = UUID(uuidString: data.uuid) else {
+            NSLog("[CallkitIncoming] reportUnanswerableIncoming: invalid UUID — ignored")
+            return
+        }
+        let callUpdate = CXCallUpdate()
+        callUpdate.remoteHandle = CXHandle(type: self.getHandleType(data.handleType), value: data.getEncryptHandle())
+        callUpdate.localizedCallerName = data.nameCaller
+        callUpdate.hasVideo = data.type > 0
+        callUpdate.supportsDTMF = false
+        callUpdate.supportsHolding = false
+        callUpdate.supportsGrouping = false
+        callUpdate.supportsUngrouping = false
+        self.sharedProvider?.reportNewIncomingCall(with: uuid, update: callUpdate) { error in
+            guard error == nil else { return }
+            self.sharedProvider?.reportCall(with: uuid, endedAt: Date(), reason: CXCallEndedReason.failed)
+        }
+    }
+
     @objc public func startCall(_ data: Data, fromPushKit: Bool) {
         if(fromPushKit){
             self.data = data
