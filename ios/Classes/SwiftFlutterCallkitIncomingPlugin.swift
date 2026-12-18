@@ -182,15 +182,17 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
             result(true)
             break
         case "muteCall":
+            // SnowChat fork (2026-12-18): the result says whether the mute
+            // reached CallKit — false for bad arguments, a call the plugin
+            // does not hold, or a request CallKit refused.
             guard let args = call.arguments as? [String: Any] ,
                   let callId = args["id"] as? String,
                   let isMuted = args["isMuted"] as? Bool else {
-                result(true)
+                result(false)
                 return
             }
             
-            self.muteCall(callId, isMuted: isMuted)
-            result(true)
+            self.muteCall(callId, isMuted: isMuted) { ok in result(ok) }
             break
         case "isMuted":
             guard let args = call.arguments as? [String: Any] ,
@@ -464,15 +466,22 @@ public class SwiftFlutterCallkitIncomingPlugin: NSObject, FlutterPlugin, CXProvi
         self.sharedProvider?.reportCall(with: uuid, updated: update)
     }
 
-    @objc public func muteCall(_ callId: String, isMuted: Bool) {
+    /// SnowChat fork (2026-12-18): [completion] gets false when the id is not
+    /// a UUID or the plugin holds no such call, or when CallKit refused the
+    /// request; true when the call already had that state (the event is sent
+    /// again) or CallKit took the request (the event follows from
+    /// provider(_:perform: CXSetMutedCallAction)).
+    @objc public func muteCall(_ callId: String, isMuted: Bool, completion: ((Bool) -> Void)? = nil) {
         guard let callId = UUID(uuidString: callId),
               let call = self.callManager.callWithUUID(uuid: callId) else {
+            completion?(false)
             return
         }
         if call.isMuted == isMuted {
             self.sendMuteEvent(callId.uuidString, isMuted)
+            completion?(true)
         } else {
-            self.callManager.muteCall(call: call, isMuted: isMuted)
+            self.callManager.muteCall(call: call, isMuted: isMuted, completion: completion)
         }
     }
     

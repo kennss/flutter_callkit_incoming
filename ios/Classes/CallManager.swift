@@ -7,6 +7,7 @@
 
 import Foundation
 import CallKit
+import os.log
 
 @available(iOS 10.0, *)
 class CallManager: NSObject {
@@ -50,11 +51,22 @@ class CallManager: NSObject {
         })
     }
     
-    func muteCall(call: Call, isMuted: Bool) {
+    /// SnowChat fork (2026-12-18): the result reaches the caller —
+    /// completion(true) once CallKit took the CXSetMutedCallAction request
+    /// (the provider then performs it and the plugin sends
+    /// ACTION_CALL_TOGGLE_MUTE), completion(false) when CallKit refused it.
+    /// requestCall reports success only, so this request is made here.
+    /// The log line carries the error code, never the call id.
+    func muteCall(call: Call, isMuted: Bool, completion: ((Bool) -> Void)? = nil) {
         let muteAction = CXSetMutedCallAction(call: call.uuid, muted: isMuted)
         let callTransaction = CXTransaction()
         callTransaction.addAction(muteAction)
-        self.requestCall(callTransaction, action: "muteCall")
+        callController.request(callTransaction) { error in
+            if let error = error as NSError? {
+                os_log("[CallkitIncoming] muteCall request failed: code=%{public}ld", log: .default, type: .error, error.code)
+            }
+            DispatchQueue.main.async { completion?(error == nil) }
+        }
     }
     
     func holdCall(call: Call, onHold: Bool) {

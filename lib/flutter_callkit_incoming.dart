@@ -65,8 +65,16 @@ class FlutterCallkitIncoming {
   /// Muting an Ongoing call.
   /// On iOS, using Callkit(update the ongoing call ui).
   /// On Android, Nothing(only callback event listener).
-  static Future muteCall(String id, {bool isMuted = true}) async {
-    await _channel.invokeMethod("muteCall", {'id': id, 'isMuted': isMuted});
+  ///
+  /// SnowChat fork (2026-12-18): returns whether the request reached the
+  /// system. iOS: false when the id is not a call the plugin holds or CallKit
+  /// refused the request; true when CallKit took it (ACTION_CALL_TOGGLE_MUTE
+  /// follows) or the call already had that state (the event is sent again).
+  /// Android: true (the event is sent at once, nothing else happens).
+  static Future<bool> muteCall(String id, {bool isMuted = true}) async {
+    return await _channel
+            .invokeMethod<bool>("muteCall", {'id': id, 'isMuted': isMuted}) ??
+        false;
   }
 
   /// Get Callkit Mic Status (muted/unmuted).
